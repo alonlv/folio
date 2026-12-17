@@ -1,7 +1,7 @@
 import { getDocument, GlobalWorkerOptions, type PDFPageProxy } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
-  PDFArray, PDFDocument, PDFHexString, PDFName, PDFOperator, PDFOperatorNames, PDFRawStream, decodePDFRawStream,
+  LineCapStyle, PDFArray, PDFDocument, PDFHexString, PDFName, PDFOperator, PDFOperatorNames, PDFRawStream, decodePDFRawStream,
   degrees, drawText, endMarkedContent, rgb, type Color, type PDFPage, type PDFFont,
 } from 'pdf-lib'
 import type { Mark, Sheet, Source } from './types'
@@ -138,7 +138,7 @@ export async function assemble(sheets: Sheet[], stamp?: Stamp) {
   if (!sheets.length) throw new Error('Add a page before exporting.')
   const original = sheets[0].source
   if (!stamp && sheets.length === original.reader.numPages &&
-      sheets.every((sheet, index) => sheet.source === original && sheet.index === index && !sheet.turn && !sheet.marks.length)) {
+      sheets.every((sheet, index) => sheet.source === original && sheet.index === index && !sheet.turn && !sheet.marks.length && !sheet.strokes?.length)) {
     return original.bytes
   }
 
@@ -160,6 +160,12 @@ export async function assemble(sheets: Sheet[], stamp?: Stamp) {
     const angle = angleOf(page.getRotation().angle + sheet.turn)
     page.setRotation(degrees(angle))
     result.addPage(page)
+    // drawSvgPath inverts SVG y coordinates. Strokes already use PDF page coordinates.
+    for (const stroke of sheet.strokes ?? []) {
+      const path = stroke.points.map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(3) + ' ' + (-y).toFixed(3)).join(' ')
+      page.drawSvgPath(path, { x: 0, y: 0, borderColor: ink(stroke.color),
+        borderWidth: stroke.width, borderLineCap: LineCapStyle.Round })
+    }
     if (!font) continue
     sheet.marks.forEach(mark => drawMark(page, mark, font))
     if (!stamp) continue

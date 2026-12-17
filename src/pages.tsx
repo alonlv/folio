@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type CSSProperties } from 'react'
 import type { PageViewport, RenderTask } from 'pdfjs-dist'
-import { ArrowLeft, ArrowRight, Check, GripVertical, Maximize2, Plus, RotateCw, Trash2, Type } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, GripVertical, Maximize2, PenLine, Undo2, Plus, RotateCw, Trash2, Type } from 'lucide-react'
 import type { Mark, Sheet } from './types'
 import { usePreferences } from './preferences'
 
@@ -98,7 +98,7 @@ export function PageTile({ sheet, index, count, selected, dragging, dropTarget, 
       <span className="tile-expand"><Maximize2 size={15} /></span>
     </button>
     <div className="tile-details">
-      <strong>{t('Page {number}', { number })}{sheet.marks.length > 0 && <Type size={13} aria-label={t('Has text edits')} />}</strong>
+      <strong>{t('Page {number}', { number })}{(sheet.marks.length > 0 || !!sheet.strokes?.length) && <Type size={13} aria-label={t('Has edits')} />}</strong>
       <span dir="auto" title={sheet.source.name}>{sheet.source.name}</span>
     </div>
     <div className="tile-actions">
@@ -110,15 +110,40 @@ export function PageTile({ sheet, index, count, selected, dragging, dropTarget, 
   </article>
 }
 
-export function MarkEditor({ sheet, onChange }: { sheet: Sheet; onChange: (marks: Mark[]) => void }) {
+export function MarkEditor({ sheet, startDrawing, onChange }: {
+  sheet: Sheet; startDrawing: boolean; onChange: (changes: Partial<Pick<Sheet, 'marks' | 'strokes'>>) => void
+}) {
+  const [drawing, setDrawing] = useState(startDrawing)
+  const [color, setColor] = useState('#183a85')
+  const [width, setWidth] = useState(2)
+  const strokes = sheet.strokes ?? []
+  const pen = useRef<{ id: number; points: number[][] } | null>(null)
+  const preview = useRef<SVGPolylineElement>(null)
+  function changeMarks(marks: Mark[]) { onChange({ marks }) }
   const { t, language } = usePreferences()
   const [geometry, setGeometry] = useState<Geometry>()
   const [activeId, setActiveId] = useState<string>()
   const [placing, setPlacing] = useState(false)
   const mark = sheet.marks.find(item => item.id === activeId)
 
+  function sample(event: PointerEvent<SVGSVGElement>) {
+    const stroke = pen.current
+    if (!geometry || !stroke || event.pointerId !== stroke.id) return
+    const { viewport } = geometry
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
+    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height))
+    stroke.points.push(viewport.convertToPdfPoint(x * viewport.width, y * viewport.height))
+    preview.current?.setAttribute('points', stroke.points.join(' '))
+  }
+
+  function resetPen() {
+    pen.current = null
+    preview.current?.removeAttribute('points')
+  }
+
   function update(changes: Partial<Mark>) {
-    onChange(sheet.marks.map(item => item.id === activeId ? { ...item, ...changes } : item))
+    changeMarks(sheet.marks.map(item => item.id === activeId ? { ...item, ...changes } : item))
   }
 
   function placeAt(relativeX: number, relativeY: number) {
@@ -126,7 +151,7 @@ export function MarkEditor({ sheet, onChange }: { sheet: Sheet; onChange: (marks
     const { viewport, scale } = geometry
     const [x, y] = viewport.convertToPdfPoint(relativeX * viewport.width, relativeY * viewport.height)
     const id = crypto.randomUUID()
-    onChange([...sheet.marks, { id, text: t('New text'), x, y, angle: viewport.rotation, size: 16 * viewport.scale / scale, color: '#16362a' }])
+    changeMarks([...sheet.marks, { id, text: t('New text'), x, y, angle: viewport.rotation, size: 16 * viewport.scale / scale, color: '#16362a' }])
     setActiveId(id)
     setPlacing(false)
   }
@@ -139,6 +164,29 @@ export function MarkEditor({ sheet, onChange }: { sheet: Sheet; onChange: (marks
         placeAt((event.clientX - bounds.left) / bounds.width, (event.clientY - bounds.top) / bounds.height)
       }}>
         <PageCanvas sheet={sheet} width={490} eager onGeometry={setGeometry} />
+        {geometry && <svg className={'ink-layer' + (drawing ? ' drawing' : '')}
+          viewBox={`0 0 ${geometry.viewport.width} ${geometry.viewport.height}`}
+          fill="none" strokeLinecap="round" strokeLinejoin="round"
+          onPointerDown={event => {
+            if (pen.current || event.button !== 0) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            pen.current = { id: event.pointerId, points: [] }
+            sample(event)
+          }}
+          onPointerMove={sample}
+          onPointerUp={event => {
+            if (pen.current?.id !== event.pointerId) return
+            sample(event)
+            onChange({ strokes: [...strokes, { points: pen.current.points, width: width / geometry.scale, color }] })
+            resetPen()
+          }}
+          onLostPointerCapture={event => { if (pen.current?.id === event.pointerId) resetPen() }}>
+          <g transform={'matrix(' + geometry.viewport.transform.join(' ') + ')'}>
+            {strokes.map((stroke, index) => <polyline key={index} points={stroke.points.join(' ')}
+              stroke={stroke.color} strokeWidth={stroke.width} />)}
+            <polyline ref={preview} stroke={color} strokeWidth={width / geometry.scale} />
+          </g>
+        </svg>}
         {geometry && sheet.marks.map(item => {
           const { viewport, scale } = geometry
           const [x, y] = viewport.convertToViewportPoint(item.x, item.y)
@@ -156,8 +204,24 @@ export function MarkEditor({ sheet, onChange }: { sheet: Sheet; onChange: (marks
       </div>
     </div>
     <div className="mark-controls">
-      <button type="button" className="button primary" disabled={!geometry} onClick={() => setPlacing(value => !value)}><Plus size={16} /> {t(placing ? 'Cancel placement' : 'Add text')}</button>
-      <p>{t(placing ? 'Click or tap where the text should start.' : 'Add a new text box or select one on the page to edit it.')}</p>
+      <button type="button" className={drawing ? 'button primary' : 'button secondary'} aria-pressed={drawing}
+        onClick={() => { setDrawing(!drawing); setPlacing(false); setActiveId(undefined) }}>
+        <PenLine size={16}/> {t(drawing ? 'Stop drawing' : 'Draw signature')}
+      </button>
+      {drawing && <>
+        <p>{t('Draw directly on the page. Stop drawing to scroll or select text.')}</p>
+        <div className="two-fields">
+          <label className="field">{t('Pen width')}<select value={width} onChange={event => setWidth(Number(event.target.value))}>
+            {[1, 2, 3, 5].map(value => <option key={value}>{value}</option>)}
+          </select></label>
+          <label className="field">{t('Color')}<input type="color" value={color} onChange={event => setColor(event.target.value)} /></label>
+        </div>
+      </>}
+      {!!strokes.length && <button type="button" className="button subtle" onClick={() => onChange({ strokes: strokes.slice(0, -1) })}>
+        <Undo2 size={16}/> {t('Undo stroke')}
+      </button>}
+      <button type="button" className="button secondary" disabled={!geometry} onClick={() => { setDrawing(false); setPlacing(value => !value) }}><Plus size={16} /> {t(placing ? 'Cancel placement' : 'Add text')}</button>
+      {!drawing && <p>{t(placing ? 'Click or tap where the text should start.' : 'Add a new text box or select one on the page to edit it.')}</p>}
       {placing && <button className="button secondary" type="button" onClick={() => placeAt(language === 'he' ? .7 : .2, .5)}>{t('Place on page')}</button>}
       {mark && <>
         <label className="field">{t('Text')}<input dir="auto" autoFocus key={mark.id} maxLength={300} value={mark.text}
@@ -167,7 +231,7 @@ export function MarkEditor({ sheet, onChange }: { sheet: Sheet; onChange: (marks
             onChange={event => update({ size: Math.min(96, Math.max(6, Number(event.target.value))) })} /></label>
           <label className="field">{t('Color')}<input type="color" value={mark.color} onChange={event => update({ color: event.target.value })} /></label>
         </div>
-        <button type="button" className="button subtle" onClick={() => onChange(sheet.marks.filter(item => item.id !== mark.id))}><Trash2 size={15} /> {t('Remove text')}</button>
+        <button type="button" className="button subtle" onClick={() => changeMarks(sheet.marks.filter(item => item.id !== mark.id))}><Trash2 size={15} /> {t('Remove text')}</button>
       </>}
     </div>
   </div>

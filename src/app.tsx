@@ -3,7 +3,7 @@ import {
   AlignLeft, ArrowDown, ArrowDownToLine, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CheckCircle2,
   ChevronDown, ChevronRight, CircleHelp, Clipboard, Copy, FileImage, Files, FileStack, FileText, Grid2X2,
   Image, Layers2, LayoutGrid, List, LoaderCircle, LockKeyhole, Merge, Minimize2, MousePointer2, Plus,
-  Redo2, RotateCw, ScanText, Scissors, Settings2, Stamp, Trash2, Type, Undo2, UploadCloud, X, Hash, type LucideIcon,
+  PenLine, Redo2, RotateCw, ScanText, Scissors, Settings2, Stamp, Trash2, Type, Undo2, UploadCloud, X, Hash, type LucideIcon,
 } from 'lucide-react'
 import { MarkEditor, PageTile } from './pages'
 import type { Sheet, Source } from './types'
@@ -21,7 +21,7 @@ const tools: Tool[] = [
   { id: 'pdf-word', title: 'PDF to Word', description: 'Turn selectable text into an editable DOCX.', icon: FileText, tone: 'lilac' },
   { id: 'ocr', title: 'Scan to text (OCR)', description: 'Recognize Hebrew and English text in scanned pages.', icon: ScanText, tone: 'peach' },
   { id: 'organize', title: 'Organize pages', description: 'Reorder, rotate, duplicate, or delete pages.', icon: Layers2, tone: 'lilac' },
-  { id: 'edit', title: 'Add text to PDF', description: 'Place new text anywhere on a PDF page.', icon: Type, tone: 'mint' },
+  { id: 'edit', title: 'Sign or write', description: 'Draw a signature or type on any page.', icon: PenLine, tone: 'mint' },
   { id: 'word-pdf', title: 'Word to PDF', description: 'Convert a DOCX and keep its layout.', icon: ArrowDownUp, tone: 'blue' },
   { id: 'image-pdf', title: 'Images to PDF', description: 'Combine JPG and PNG images in one PDF.', icon: Image, tone: 'peach' },
   { id: 'pdf-image', title: 'PDF to PNG', description: 'Download a ZIP with an image of each page.', icon: FileImage, tone: 'mint' },
@@ -154,7 +154,11 @@ export function App() {
   const [settings, setSettings] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [toolId, setToolId] = useState<ToolId>()
-  const [editing, setEditing] = useState<Sheet>()
+  const [editing, setEditing] = useState<{ drafts: Sheet[]; index: number; draw: boolean }>()
+  const currentPage = editing?.drafts[editing.index]
+  function openEditor(index: number, draw = false) {
+    setEditing({ drafts: pages, index, draw })
+  }
   const [toolFile, setToolFile] = useState<File>()
   const [toolHover, setToolHover] = useState(false)
   const [toolName, setToolName] = useState('')
@@ -167,6 +171,7 @@ export function App() {
   const [editorName, setEditorName] = useState('')
   const sources = useRef(new Set<Source>())
   const filesInput = useRef<HTMLInputElement>(null)
+  const signInput = useRef<HTMLInputElement>(null)
   const imagesInput = useRef<HTMLInputElement>(null)
   const wordInput = useRef<HTMLInputElement>(null)
   const pdfInput = useRef<HTMLInputElement>(null)
@@ -260,7 +265,7 @@ export function App() {
     else filesInput.current?.click()
   }
 
-  function upload(files: File[]) {
+  function upload(files: File[], sign = false) {
     if (!files.length || job.current) return
     navigate('workspace')
     return run('Opening files…', async () => {
@@ -287,7 +292,9 @@ export function App() {
         }
       }
       if (additions.length) {
-        append([...pages, ...additions])
+        const drafts = [...pages, ...additions]
+        append(drafts)
+        if (sign && !failures.length) setEditing({ drafts, index: drafts.length - 1, draw: true })
         setName(current => current || (new Set(additions.map(page => page.source)).size > 1 ? t('Merged document') : bareName(additions[0].source.name)))
       }
       if (failures.length) tell(failures[0] + (failures.length > 1 ? ' ' + t('{count} more file(s) skipped.', { count: failures.length - 1 }) : ''), 'error')
@@ -298,7 +305,7 @@ export function App() {
   function onFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files || [])
     event.target.value = ''
-    void upload(files)
+    void upload(files, event.target === signInput.current)
   }
 
   function addSample() {
@@ -422,10 +429,14 @@ export function App() {
     if (busy) return
     if (id === 'image-pdf' || id === 'merge' || id === 'organize' || id === 'edit') {
       navigate('workspace')
+      if (id === 'edit') {
+        if (pages.length) openEditor(pages.length - 1, true)
+        else signInput.current?.click()
+        return
+      }
       setCompact(id === 'merge')
       if (id === 'image-pdf' || !pages.length || id === 'merge') chooseFiles(id === 'image-pdf')
       if (id === 'organize' && pages.length) tell('Drag a page or use its arrow buttons to change the order.')
-      if (id === 'edit' && pages.length) setEditing(pages[0])
       return
     }
     setNotice(undefined)
@@ -590,6 +601,7 @@ export function App() {
       if (!toolId && !editing && !help && !settings && !confirmClear) void upload(Array.from(event.dataTransfer.files))
     }}>
     <input ref={filesInput} type="file" accept="application/pdf,.pdf,image/png,image/jpeg" multiple hidden onChange={onFiles} />
+    <input ref={signInput} type="file" accept="application/pdf,.pdf,image/png,image/jpeg" multiple hidden onChange={onFiles} />
     <input ref={imagesInput} type="file" accept="image/png,image/jpeg" multiple hidden onChange={onFiles} />
     <input ref={wordInput} type="file" accept={docxMime + ',.docx'} hidden onChange={event => loadEditorFile(event, true)} />
     <input ref={pdfInput} type="file" accept="application/pdf,.pdf" hidden onChange={event => loadEditorFile(event, false)} />
@@ -664,7 +676,11 @@ export function App() {
                   {pageGroups.map(({ source, items }, position) => {
                     const first = items[0].sheet
                     const last = items[items.length - 1].sheet
-                    const available = first.rangePages ?? items.map(item => item.sheet)
+                    const visible = new Map(items.map(({ sheet }) => [sheet.id, sheet]))
+                    const available = first.rangePages?.map(page => {
+                      const current = visible.get(page.id)
+                      return current ? { ...current, rangePages: undefined } : page
+                    }) ?? items.map(item => item.sheet)
                     const offset = items[0].index
                     function replaceRange(replacement: Sheet[]) {
                       updatePages([...pages.slice(0, offset), ...replacement, ...pages.slice(offset + items.length)])
@@ -771,7 +787,7 @@ export function App() {
                           selected={selected.has(sheet.id)} dragging={dragging === sheet.id} dropTarget={dropTarget === sheet.id && dragging !== sheet.id}
                           onSelect={() => !busy && changeSelection(sheet.id)} onRotate={() => !busy && updatePages(pages.map(page => page.id === sheet.id ? { ...page, turn: (page.turn + 90) % 360 } : page))}
                           onRemove={() => !busy && updatePages(pages.filter(page => page.id !== sheet.id))} onMove={delta => move(sheet.id, index + delta)}
-                          onOpen={() => !busy && setEditing(sheet)}
+                          onOpen={() => !busy && openEditor(index)}
                           onDrag={() => setDragging(sheet.id)} onDragEnd={() => { setDragging(undefined); setDropTarget(undefined) }}
                           onHover={() => setDropTarget(sheet.id)} onDrop={() => { if (dragging) move(dragging, index); setDragging(undefined); setDropTarget(undefined) }} />)}
                       </div>}
@@ -784,6 +800,8 @@ export function App() {
                   <label className="field">{t('Output filename')}<div className="filename-input">
                     <input dir="auto" value={name} onChange={event => setName(event.target.value)} placeholder={t('Folio document')} maxLength={120} /><span dir="ltr">.pdf</span>
                   </div></label>
+                  <button type="button" className="button secondary" disabled={!pages.length || !!busy}
+                    onClick={() => openEditor(pages.length - 1, true)}><PenLine size={17}/> {t('Sign or write')}</button>
                   <button type="button" className="button primary" onClick={() => void savePdf()} disabled={!pages.length || !!busy}><ArrowDownToLine size={18} /> {t('Download PDF')}</button>
                 </div>
               </div>
@@ -883,14 +901,25 @@ export function App() {
       </div>
     </Modal>}
 
-    {editing && <Modal title={t('Edit page {number}', { number: pages.findIndex(page => page.id === editing.id) + 1 })} icon={Type} wide onClose={() => setEditing(undefined)}>
-      <MarkEditor key={editing.id} sheet={editing} onChange={marks => setEditing({ ...editing, marks })} />
+    {editing && currentPage && <Modal title={t('Sign or write')} icon={PenLine} wide onClose={() => setEditing(undefined)}>
+      <label className="field sign-page">{t('Page to edit')}
+        <select value={editing.index} onChange={event => setEditing({ ...editing, index: Number(event.target.value) })}>
+          {pages.map((page, index) => <option key={page.id} value={index}>
+            {t('Page {number}', { number: index + 1 })} · {page.source.name} ({page.index + 1})
+          </option>)}
+        </select>
+      </label>
+      <MarkEditor key={currentPage.id} sheet={currentPage} startDrawing={editing.draw} onChange={changes => {
+        const drafts = editing.drafts.slice()
+        drafts[editing.index] = { ...currentPage, ...changes }
+        setEditing({ ...editing, drafts })
+      }} />
       <div className="modal-actions"><button className="button secondary" type="button" onClick={() => setEditing(undefined)}>{t('Cancel')}</button>
         <button className="button primary" type="button" onClick={() => {
-          const cleaned = editing.marks.filter(mark => mark.text.trim())
-          updatePages(pages.map(page => page.id === editing.id ? { ...editing, marks: cleaned } : page))
+          updatePages(editing.drafts.map(page => ({ ...page, marks: page.marks.filter(mark => mark.text.trim()) })))
           setEditing(undefined)
-        }}>{t('Apply text edits')}</button></div>
+          tell('Changes applied. Download the PDF to save them.', 'success')
+        }}>{t('Apply changes')}</button></div>
     </Modal>}
 
     {tool && <Modal title={t(tool.title)} icon={tool.icon} onClose={() => { setToolId(undefined); setNotice(undefined) }} busy={!!busy}>
