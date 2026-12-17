@@ -36,6 +36,8 @@ export const hebrew: Record<string, string> = {
   'Help and privacy': 'עזרה ופרטיות',
   'Help & privacy': 'עזרה ופרטיות',
   'File privacy': 'פרטיות הקבצים',
+  'Account': 'חשבון', 'Sign in with Google': 'כניסה עם Google', 'Sign out': 'יציאה מהחשבון',
+  'Could not sign out. Please try again.': 'לא ניתן לצאת מהחשבון. נסו שוב.',
   'Settings': 'הגדרות',
   'Language': 'שפה',
   'English': 'אנגלית',

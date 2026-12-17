@@ -1,3 +1,4 @@
+import { installAuth } from './auth.mjs'
 import express from 'express'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -27,6 +28,7 @@ app.use((_req, res, next) => {
 })
 
 app.get('/health', (_req, res) => res.json({ status: 'ok' }))
+await installAuth(app)
 
 function reserve(req, res, next) {
   if (req.get('sec-fetch-site') === 'cross-site') {

@@ -32,3 +32,30 @@ Most tools run entirely in the browser. Compression, Word-to-PDF conversion, and
 ## Railway configuration
 
 The root Dockerfile and `railway.toml` prepare the app for a future Railway deployment. The image listens on `0.0.0.0`, uses Railway's injected `PORT`, and serves `/health` for deployment health checks. No volume or credentials are required. See [Railway's Dockerfile guide](https://docs.railway.com/builds/dockerfiles) and [health check documentation](https://docs.railway.com/deployments/healthchecks).
+
+## Optional Google sign-in
+
+Folio starts with Google sign-in disabled. Leave all four variables unset or set
+`GOOGLE_AUTH_ENABLED=false`. In either case the server skips Google configuration
+and the Settings dialog hides account controls. PDF tools work without an account.
+
+To enable it later, create a Google OAuth web application and register the exact
+redirect URI `https://YOUR_DOMAIN/api/auth/google/callback`. Set these server
+environment variables in Railway and restart the service.
+
+| Variable | Value |
+| --- | --- |
+| `GOOGLE_AUTH_ENABLED` | `true` |
+| `APP_ORIGIN` | Public HTTPS origin, e.g. `https://YOUR_DOMAIN` without a path |
+| `GOOGLE_CLIENT_ID` | Google web client ID |
+| `GOOGLE_CLIENT_SECRET` | Google web client secret, kept on the server |
+
+For local testing use `http://localhost:3080` with the matching redirect URI.
+After building, run `node --env-file=.env server/index.mjs` to load a local
+copy of `.env.example`. Never commit credentials. Run `node --test` for authentication tests.
+
+Open Settings to sign in or out. The browser opens Google in a separate tab
+so the current workspace stays open. Signing in identifies the user by Google
+subject and verified email. It does not sync files or restrict access to tools.
+Sessions last eight hours in one server process and end on restart. Use a shared
+session store before deploying multiple replicas.
