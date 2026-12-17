@@ -15,7 +15,7 @@ type ToolId = 'merge' | 'split' | 'compress' | 'organize' | 'pdf-word' | 'word-p
   'pdf-image' | 'text' | 'numbers' | 'watermark' | 'edit' | 'ocr'
 type Tool = { id: ToolId; title: string; description: string; icon: LucideIcon; tone: string }
 const tools: Tool[] = [
-  { id: 'merge', title: 'Merge PDF', description: 'Combine multiple PDFs into one file.', icon: Merge, tone: 'mint' },
+  { id: 'merge', title: 'Merge PDF', description: 'Combine PDFs, JPGs and PNGs into one PDF.', icon: Merge, tone: 'mint' },
   { id: 'split', title: 'Split PDF', description: 'Save a range of pages as a new PDF.', icon: Scissors, tone: 'peach' },
   { id: 'compress', title: 'Compress PDF', description: 'Shrink the file size for easier sharing.', icon: Minimize2, tone: 'blue' },
   { id: 'pdf-word', title: 'PDF to Word', description: 'Turn selectable text into an editable DOCX.', icon: FileText, tone: 'lilac' },
@@ -138,6 +138,7 @@ export function App() {
   const [history, setHistory] = useState<History>({ past: [], pages: [], future: [] })
   const { pages, past, future } = history
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [compact, setCompact] = useState(true)
   const [pageView, setPageView] = useState<'grid' | 'list'>('grid')
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const [clipboard, setClipboard] = useState<Sheet[]>([])
@@ -172,7 +173,7 @@ export function App() {
   const library = new Set(pages.map(page => page.source))
   const pageGroups = pages.reduce<{ source: Source; items: { sheet: Sheet; index: number }[] }[]>((groups, sheet, index) => {
     let group = groups.at(-1)
-    if (!group || group.source !== sheet.source) {
+    if (!group || group.source !== sheet.source || (compact && (sheet.rangePages || group.items[0].sheet.rangePages && group.items[0].sheet.rangePages.at(-1)!.index < sheet.index || group.items.at(-1)!.sheet.index + 1 !== sheet.index))) {
       group = { source: sheet.source, items: [] }
       groups.push(group)
     }
@@ -225,6 +226,8 @@ export function App() {
   }
 
   function updatePages(next: Sheet[]) {
+    // Detailed edits may split or duplicate a range. Keep only the visible pages in that case.
+    if (!compact) next = next.map(page => page.rangePages ? { ...page, rangePages: undefined } : page)
     setHistory(state => ({ past: [...state.past.slice(-23), state.pages], pages: next, future: [] }))
     const ids = new Set(next.map(page => page.id))
     setSelected(previous => new Set([...previous].filter(id => ids.has(id))))
@@ -299,6 +302,7 @@ export function App() {
   }
 
   function addSample() {
+    setCompact(false)
     void run('Opening sample…', async () => {
       if (pages.length > MAX_PAGES - 3) throw new Error('Free up three page slots to add the sample.')
       const engine = await pdfEngine()
@@ -418,6 +422,7 @@ export function App() {
     if (busy) return
     if (id === 'image-pdf' || id === 'merge' || id === 'organize' || id === 'edit') {
       navigate('workspace')
+      setCompact(id === 'merge')
       if (id === 'image-pdf' || !pages.length || id === 'merge') chooseFiles(id === 'image-pdf')
       if (id === 'organize' && pages.length) tell('Drag a page or use its arrow buttons to change the order.')
       if (id === 'edit' && pages.length) setEditing(pages[0])
@@ -631,7 +636,7 @@ export function App() {
           <section className="workspace">
             <div className="section-heading">
               <div>
-                <h2>{t(working ? 'Your pages' : 'Your workspace')}</h2>
+                <h2>{t(working ? compact ? 'Your files' : 'Your pages' : 'Your workspace')}</h2>
                 {working && <p>{pageCount(pages.length)} · {sourceCount}</p>}
               </div>
               {!working ? <button type="button" className="text-button" onClick={addSample} disabled={!!busy}>{t('Try a sample')} <ArrowRight className="direction-icon" size={16} /></button>
@@ -648,6 +653,53 @@ export function App() {
               <span className="button primary">{t('Browse files')} <ArrowUpRight className="direction-icon" size={16} /></span>
             </button> : <>
               <div className="workspace-panel">
+                <div className="merge-tools">
+                  <button className="button secondary" disabled={!!busy} onClick={() => { setCompact(!compact); setSelected(new Set()) }}>
+                    {compact ? <LayoutGrid size={16}/> : <Files size={16}/>} {t(compact ? 'Edit pages' : 'File ranges')}
+                  </button>
+                  {compact && <span>{t('PDF, JPG, or PNG · Up to 60 MB per file')}</span>}
+                </div>
+                {compact ? <div className="ranges">
+                  <div className="range-row range-head"><span>#</span><span>{t('File name')}</span><span>{t('Start page')}</span><span>{t('End page')}</span></div>
+                  {pageGroups.map(({ source, items }, position) => {
+                    const first = items[0].sheet
+                    const last = items[items.length - 1].sheet
+                    const available = first.rangePages ?? items.map(item => item.sheet)
+                    const offset = items[0].index
+                    function replaceRange(replacement: Sheet[]) {
+                      updatePages([...pages.slice(0, offset), ...replacement, ...pages.slice(offset + items.length)])
+                    }
+                    function picker(start: boolean) {
+                      const options = available.filter(page => start ? page.index <= last.index : page.index >= first.index)
+                        .filter(page => pages.length - items.length + 1 + (start ? last.index - page.index : page.index - first.index) <= MAX_PAGES)
+                      return <select aria-label={t(start ? 'Start page' : 'End page') + ' · ' + source.name}
+                        disabled={!!busy || options.length === 1} value={start ? first.index : last.index}
+                        onChange={event => {
+                          const value = Number(event.target.value)
+                          const range = available.filter(page => page.index >= (start ? value : first.index) && page.index <= (start ? last.index : value))
+                          range[0] = { ...range[0], rangePages: available }
+                          replaceRange(range)
+                        }}>
+                        {options.map(page => <option key={page.id} value={page.index}>{page.index + 1}</option>)}
+                      </select>
+                    }
+                    function reorder(delta: number) {
+                      const groups = [...pageGroups]
+                      groups.splice(position + delta, 0, ...groups.splice(position, 1))
+                      updatePages(groups.flatMap(group => group.items.map(item => item.sheet)))
+                    }
+                    return <div className="range-row" key={first.id}>
+                      <strong>{position + 1}</strong><bdi title={source.name}>{source.name}</bdi>
+                      {picker(true)}{picker(false)}
+                      <div className="range-actions">
+                        <button className="icon-button" aria-label={t('Move set earlier')} disabled={!!busy || !position} onClick={() => reorder(-1)}><ArrowUp size={16}/></button>
+                        <button className="icon-button" aria-label={t('Move set later')} disabled={!!busy || position === pageGroups.length - 1} onClick={() => reorder(1)}><ArrowDown size={16}/></button>
+                        <button className="icon-button" aria-label={t('Delete set')} disabled={!!busy} onClick={() => replaceRange([])}><Trash2 size={16}/></button>
+                      </div>
+                    </div>
+                  })}
+                  <button className="button subtle" disabled={!!busy} onClick={() => chooseFiles()}><Plus size={16}/>{t('Add more files')}</button>
+                </div> : <>
                 <div className="selection-toolbar">
                   <button type="button" className={'button subtle' + (chosen.length ? ' green-text' : '')}
                     disabled={!pages.length || !!busy} onClick={() => setSelected(chosen.length ? new Set() : new Set(pages.map(page => page.id)))}>
@@ -727,6 +779,7 @@ export function App() {
                   })}
                   <button className="add-tile" type="button" onClick={() => chooseFiles()} disabled={!!busy}><Plus size={23} /><strong>{t('Add more files')}</strong><span>{t('or drop them here')}</span></button>
                 </div>
+                </>}
                 <div className="export-bar">
                   <label className="field">{t('Output filename')}<div className="filename-input">
                     <input dir="auto" value={name} onChange={event => setName(event.target.value)} placeholder={t('Folio document')} maxLength={120} /><span dir="ltr">.pdf</span>
@@ -819,6 +872,7 @@ export function App() {
       <div className="modal-actions">
         <button className="button secondary" type="button" onClick={() => setConfirmClear(false)}>{t('Cancel')}</button>
         <button className="button primary" type="button" onClick={() => {
+          setCompact(true)
           setHistory({ past: [], pages: [], future: [] })
           setSelected(new Set())
           setClipboard([])
