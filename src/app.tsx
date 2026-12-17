@@ -1,3 +1,4 @@
+import { Account } from './account'
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   AlignLeft, ArrowDown, ArrowDownToLine, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CheckCircle2,
@@ -836,6 +837,7 @@ export function App() {
 
     {settings && <Modal title={t('Settings')} icon={Settings2} onClose={() => setSettings(false)}>
       <div className="modal-body tool-form">
+        <Account />
         <fieldset className="language-field">
           <legend className="field-label">{t('Language')}</legend>
           <div className="language-options">
