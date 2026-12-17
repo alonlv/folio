@@ -365,3 +365,21 @@ svg { flex-shrink: 0; }
 .canvas-mark:dir(rtl) { transform-origin: 100% 100%; transform: translate(-100%, -84%) rotate(var(--mark-angle)); }
 [dir=rtl] .hero { background: radial-gradient(ellipse at 24% 49%, #d6ead9 0, transparent 58%), linear-gradient(253deg, #e8f2e7 5%, #e1eee2 67%, #e4efe6); }
 @media (max-width: 430px) { .direction-picker { margin-inline-start: 0; } }
+
+.merge-tools, .range-actions { display: flex; align-items: center; }
+.merge-tools { gap: 12px; padding: 12px 16px; font-size: 12px; color: var(--muted); }
+.ranges { container-type: inline-size; }
+.range-row {
+  display: grid; grid-template-columns: 2em minmax(0, 1fr) 90px 90px 108px;
+  gap: 10px; padding: 8px 16px; align-items: center; font-size: 14px;
+  border-top: 1px solid var(--line);
+}
+.range-head { color: var(--muted); font-weight: 600; background: var(--backdrop); }
+.range-row bdi { overflow-wrap: anywhere; }
+.range-row select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 7px; color: var(--ink); background: var(--surface); }
+.range-actions .icon-button { width: 35px; height: 35px; }
+.ranges > button { margin: 6px 10px 12px; }
+@container (max-width: 540px) {
+  .range-row { grid-template-columns: 2em minmax(0,1fr) 64px 64px; gap: 5px; padding: 8px; font-size: 12px; }
+  .range-actions { grid-column: 2 / -1; justify-content: end; }
+}
